@@ -126,6 +126,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix ".dieselbridge"
+            versionNameSuffix "-dieselbridge-alpha1"
+        }
+
         release {
             minifyEnabled true
             proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"

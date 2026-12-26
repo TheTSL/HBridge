@@ -815,6 +815,10 @@ public class BangleJSDeviceSupport extends AbstractBTLEDeviceSupport {
     /**
      * Handle "act" packet, used to send activity reports
      */
+    protected BangleJSSampleProvider createActivitySampleProvider(nodomain.freeyourgadget.gadgetbridge.entities.DaoSession session) {
+        return new BangleJSSampleProvider(getDevice(), session);
+    }
+
     private void handleActivity(JSONObject json) {
         BangleJSActivitySample sample = new BangleJSActivitySample();
         int timestamp = (int) (json.optLong("ts", System.currentTimeMillis()) / 1000);
@@ -844,7 +848,7 @@ public class BangleJSDeviceSupport extends AbstractBTLEDeviceSupport {
             try (DBHandler dbHandler = GBApplication.acquireDB()) {
                 final Long userId = getUser(dbHandler.getDaoSession()).getId();
                 final Long deviceId = DBHelper.getDevice(getDevice(), dbHandler.getDaoSession()).getId();
-                BangleJSSampleProvider provider = new BangleJSSampleProvider(getDevice(), dbHandler.getDaoSession());
+                BangleJSSampleProvider provider = createActivitySampleProvider(dbHandler.getDaoSession());
                 sample.setDeviceId(deviceId);
                 sample.setUserId(userId);
                 provider.upsertSample(sample);
