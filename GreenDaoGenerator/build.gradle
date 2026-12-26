@@ -1,0 +1,43 @@
+plugins {
+    id 'java-library'
+}
+
+group = 'org.greenrobot'
+version = '2.2.0-fyg1'
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation 'org.freemarker:freemarker:2.3.23'
+    testImplementation 'junit:junit:4.12'
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_1_8
+    targetCompatibility = JavaVersion.VERSION_1_8
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release.set(8)
+}
+
+sourceSets {
+    main {
+        java.srcDirs = ['src']
+        resources.srcDirs = ['src-template']
+    }
+    test {
+        java.srcDirs = ['src-test']
+    }
+}
+
+tasks.named('test') {
+    useJUnit()
+
+    doFirst {
+        file('test-out').mkdirs()
+    }
+}

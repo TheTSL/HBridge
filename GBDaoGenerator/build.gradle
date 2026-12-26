@@ -6,7 +6,7 @@ archivesBaseName = 'gadgetbridge-daogenerator'
 
 dependencies {
     // https://github.com/Freeyourgadget/greenDAO/tree/fyg
-    implementation 'com.github.Freeyourgadget:greendao:1998d7cd2d21f662c6044f6ccf3b3a251bbad341'
+    implementation project(':GreenDaoGenerator')
 }
 
 sourceSets {
