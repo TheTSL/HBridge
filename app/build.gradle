@@ -128,7 +128,7 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix ".dieselbridge"
-            versionNameSuffix "-dieselbridge-alpha1"
+            versionNameSuffix "-dieselbridge-alpha1.1"
         }
 
         release {

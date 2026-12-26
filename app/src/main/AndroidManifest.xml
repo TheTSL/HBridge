@@ -716,7 +716,7 @@
 
         <provider
             android:name=".contentprovider.PebbleContentProvider"
-            android:authorities="@string/pebble_content_provider"
+            android:authorities="${applicationId}.pebble_provider"
             android:exported="true" />
 
         <provider
