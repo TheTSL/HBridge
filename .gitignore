@@ -41,3 +41,13 @@ fw.dirs
 app/release/output-metadata.json
 app/.cxx/
 .attach_pid*
+
+# Local secrets and signing material
+.env
+.env.*
+*.jks
+*.keystore
+*.pem
+*.key
+.kotlin/
+.watch_endpoint

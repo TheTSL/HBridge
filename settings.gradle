@@ -1,3 +1,4 @@
+rootProject.name = 'HBridge'
 include ':app', ':GBDaoGenerator'
 
 include ':GreenDaoGenerator'

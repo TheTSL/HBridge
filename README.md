@@ -1,3 +1,31 @@
+# HBridge
+
+Open-source Android host for
+[WBridge](https://github.com/TheTSL/WBridge).
+
+Based on [Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge).
+
+Current development: native WBridge coordinator,
+activity synchronization and BLE connection reliability.
+
+License: AGPLv3, with original third-party licenses retained.
+
+## Development roadmap
+
+- Automatic connection and recovery
+- Native authenticated protocol
+- Reliable health synchronization
+- Samsung Health integration
+- L2CAP transport
+- Remote phone control
+- Internet over BLE
+
+Experimental software. Roadmap features are not yet implemented.
+
+---
+
+## Original upstream documentation
+
 Gadgetbridge is now hosted on [codeberg.org](https://codeberg.org/Freeyourgadget/Gadgetbridge/).
 
 <a href="https://codeberg.org/Freeyourgadget/Gadgetbridge/">
