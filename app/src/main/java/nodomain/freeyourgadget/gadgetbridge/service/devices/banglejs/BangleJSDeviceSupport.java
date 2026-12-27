@@ -327,6 +327,10 @@ public class BangleJSDeviceSupport extends AbstractBTLEDeviceSupport {
         ContextCompat.registerReceiver(GBApplication.getContext(), globalUartReceiver, commandFilter, ContextCompat.RECEIVER_EXPORTED);
     }
 
+    protected boolean useStrictInitialization() {
+        return false;
+    }
+
     @Override
     protected TransactionBuilder initializeDevice(TransactionBuilder builder) {
         LOG.info("Initializing");
@@ -345,6 +349,12 @@ public class BangleJSDeviceSupport extends AbstractBTLEDeviceSupport {
             // initializeDevice called but no characteristics have been fetched - try and reconnect in that case
             LOG.warn("RX/TX characteristics are null, will attempt to reconnect");
             builder.add(new SetDeviceStateAction(getDevice(), GBDevice.State.WAITING_FOR_RECONNECT, getContext()));
+            if (useStrictInitialization()) return builder;
+        }
+        if (useStrictInitialization() && rxCharacteristic.getDescriptor(java.util.UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")) == null) {
+            LOG.warn("WBridge CCCD missing");
+            builder.add(new SetDeviceStateAction(getDevice(), GBDevice.State.WAITING_FOR_RECONNECT, getContext()));
+            return builder;
         }
         builder.setCallback(this);
         builder.notify(rxCharacteristic, true);
@@ -353,18 +363,22 @@ public class BangleJSDeviceSupport extends AbstractBTLEDeviceSupport {
         allowHighMTU = devicePrefs.getBoolean(PREF_ALLOW_HIGH_MTU, true);
 
         if (allowHighMTU) {
-            builder.requestMtu(131);
+            builder.requestMtu(useStrictInitialization() ? 517 : 131);
         }
         // No need to clear active line with Ctrl-C now - firmwares in 2023 auto-clear on connect
 
         Prefs prefs = GBApplication.getPrefs();
-        if (prefs.getBoolean("datetime_synconconnect", true))
+        if (!useStrictInitialization() && prefs.getBoolean("datetime_synconconnect", true))
           transmitTime(builder);
         //sendSettings(builder);
 
         // get version
-        gbDevice.setState(GBDevice.State.INITIALIZED);
-        gbDevice.sendDeviceUpdateIntent(getContext());
+        if (useStrictInitialization()) {
+            builder.add(new SetDeviceStateAction(getDevice(), GBDevice.State.INITIALIZED, getContext()));
+        } else {
+            gbDevice.setState(GBDevice.State.INITIALIZED);
+            gbDevice.sendDeviceUpdateIntent(getContext());
+        }
         if (getDevice().getFirmwareVersion() == null) {
             getDevice().setFirmwareVersion("N/A");
             getDevice().setFirmwareVersion2("N/A");
@@ -373,7 +387,7 @@ public class BangleJSDeviceSupport extends AbstractBTLEDeviceSupport {
 
         LOG.info("Initialization Done");
 
-        requestBangleGPSPowerStatus();
+        if (!useStrictInitialization()) requestBangleGPSPowerStatus();
 
         return builder;
     }

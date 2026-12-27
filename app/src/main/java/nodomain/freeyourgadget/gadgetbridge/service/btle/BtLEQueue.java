@@ -64,7 +64,10 @@ public final class BtLEQueue {
     private final Object mGattMonitor = new Object();
     private final GBDevice mGbDevice;
     private final BluetoothAdapter mBluetoothAdapter;
-    private BluetoothGatt mBluetoothGatt;
+    private volatile BluetoothGatt mBluetoothGatt;
+    private boolean isWBridge() {
+        return mGbDevice.getType() == nodomain.freeyourgadget.gadgetbridge.model.DeviceType.DIESELBRIDGE;
+    }
     private BluetoothGattServer mBluetoothGattServer;
     private final Set<BluetoothGattService> mSupportedServerServices;
 
@@ -80,6 +83,7 @@ public final class BtLEQueue {
     private CountDownLatch mWaitForServerActionResultLatch;
     private CountDownLatch mConnectionLatch;
     private BluetoothGattCharacteristic mWaitCharacteristic;
+    private volatile boolean mWaitingForMtu;
     private final InternalGattCallback internalGattCallback;
     private final InternalGattServerCallback internalGattServerCallback;
     private boolean mAutoReconnect;
@@ -108,8 +112,19 @@ public final class BtLEQueue {
                         // devices have different kinds of initializations and this class has no
                         // idea about them.
                         mConnectionLatch = new CountDownLatch(1);
-                        mConnectionLatch.await();
-                        mConnectionLatch = null;
+                        if (isWBridge()) {
+                            boolean connected = isConnected() || mConnectionLatch.await(30, java.util.concurrent.TimeUnit.SECONDS);
+                            mConnectionLatch = null;
+                            if (!connected || !isConnected()) {
+                                LOG.warn("WBridge connection wait failed");
+                                disconnect();
+                                handleDisconnected(-1);
+                                continue;
+                            }
+                        } else {
+                            mConnectionLatch.await();
+                            mConnectionLatch = null;
+                        }
                     }
 
                     if(qTransaction instanceof ServerTransaction) {
@@ -164,6 +179,7 @@ public final class BtLEQueue {
                                   break;
                               }
                             }
+                            mWaitingForMtu = action instanceof nodomain.freeyourgadget.gadgetbridge.service.btle.actions.RequestMtuAction;
                             mWaitCharacteristic = action.getCharacteristic();
                             mWaitForActionResultLatch = new CountDownLatch(1);
                             if (LOG.isDebugEnabled()) {
@@ -178,7 +194,17 @@ public final class BtLEQueue {
                                 // check again, maybe due to some condition, action did not need to write, so we can't wait
                                 boolean waitForResult = action.expectsResult();
                                 if (waitForResult) {
-                                    mWaitForActionResultLatch.await();
+                                    if (isWBridge()) {
+                                        if (!mWaitForActionResultLatch.await(15, java.util.concurrent.TimeUnit.SECONDS)) {
+                                            LOG.warn("WBridge GATT action timeout");
+                                            mAbortTransaction = true;
+                                            mTransactions.clear();
+                                            disconnect();
+                                            if (mAutoReconnect) setDeviceConnectionState(GBDevice.State.WAITING_FOR_RECONNECT);
+                                        }
+                                    } else {
+                                        mWaitForActionResultLatch.await();
+                                    }
                                     mWaitForActionResultLatch = null;
                                     if (mAbortTransaction) {
                                         break;
@@ -200,6 +226,7 @@ public final class BtLEQueue {
                 } finally {
                     mWaitForActionResultLatch = null;
                     mWaitCharacteristic = null;
+                    mWaitingForMtu = false;
                 }
             }
             LOG.info("Queue Dispatch Thread terminated.");
@@ -469,7 +496,7 @@ public final class BtLEQueue {
 
     /** @noinspection BooleanMethodIsAlwaysInverted*/
     private boolean checkCorrectGattInstance(BluetoothGatt gatt, String where) {
-        if (gatt != mBluetoothGatt && mBluetoothGatt != null) {
+        if (gatt != mBluetoothGatt && (mBluetoothGatt != null || isWBridge())) {
             LOG.warn("Ignoring event from wrong BluetoothGatt instance: {}; {}", where, gatt);
             return false;
         }
@@ -515,7 +542,7 @@ public final class BtLEQueue {
             LOG.debug("connection state change, newState: {}{}", newState, getStatusString(status));
 
             synchronized (mGattMonitor) {
-                if (mBluetoothGatt == null) {
+                if (mBluetoothGatt == null && !isWBridge()) {
                     mBluetoothGatt = gatt;
                 }
             }
@@ -526,6 +553,11 @@ public final class BtLEQueue {
 
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 LOG.warn("connection state event with error status {}", status);
+                if (isWBridge()) {
+                    disconnect();
+                    handleDisconnected(status);
+                    return;
+                }
             }
 
             switch (newState) {
@@ -543,7 +575,14 @@ public final class BtLEQueue {
                         new Handler(Looper.getMainLooper()).post(new Runnable() {
                             @Override
                             public void run() {
-                                if (mBluetoothGatt != null) {
+                                if (isWBridge()) {
+                                    if (!checkCorrectGattInstance(gatt, "start service discovery")) return;
+                                    if (!gatt.discoverServices()) {
+                                        LOG.warn("WBridge service discovery rejected");
+                                        disconnect();
+                                        handleDisconnected(-1);
+                                    }
+                                } else if (mBluetoothGatt != null) {
                                     mBluetoothGatt.discoverServices();
                                 }
                             }
@@ -577,6 +616,10 @@ public final class BtLEQueue {
                 }
             } else {
                 LOG.warn("onServicesDiscovered received: {}", status);
+                if (isWBridge()) {
+                    disconnect();
+                    handleDisconnected(status);
+                }
             }
         }
 
@@ -596,7 +639,10 @@ public final class BtLEQueue {
 
         @Override
         public void onMtuChanged(BluetoothGatt gatt, int mtu, int status) {
+            if (isWBridge() && !checkCorrectGattInstance(gatt, "MTU changed")) return;
             super.onMtuChanged(gatt, mtu, status);
+            if (isWBridge() && !mWaitingForMtu) return;
+            if (isWBridge() && status != BluetoothGatt.GATT_SUCCESS) mAbortTransaction = true;
 
             LOG.debug("mtu changed to {}{}", mtu, getStatusString(status));
 

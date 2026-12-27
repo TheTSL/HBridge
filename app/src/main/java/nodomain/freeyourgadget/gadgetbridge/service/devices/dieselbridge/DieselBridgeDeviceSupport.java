@@ -8,6 +8,11 @@ import nodomain.freeyourgadget.gadgetbridge.service.devices.banglejs.BangleJSDev
 public class DieselBridgeDeviceSupport extends BangleJSDeviceSupport {
 
     @Override
+    protected boolean useStrictInitialization() {
+        return true;
+    }
+
+    @Override
     protected BangleJSSampleProvider createActivitySampleProvider(
             DaoSession session) {
         return new DieselBridgeSampleProvider(getDevice(), session);
