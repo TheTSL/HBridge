@@ -77,3 +77,9 @@
 
 # Keep generated protobuf classes
 -keep class nodomain.freeyourgadget.gadgetbridge.proto.** { *; }
+
+# Explicit SLF4J provider used during HBridge startup.
+-keep class org.slf4j.impl.LoggerServiceProvider { public <init>(); }
+
+# Programmatic SLF4J provider selected by system property.
+-keep class nodomain.freeyourgadget.gadgetbridge.HBridgeLoggingProvider { public <init>(); }

@@ -117,6 +117,13 @@ import org.json.JSONObject;
  * logging and DB access.
  */
 public class GBApplication extends Application {
+    static {
+        // Avoid ServiceLoader scanning APK resources during cold startup.
+        if (System.getProperty("slf4j.provider") == null) {
+            System.setProperty("slf4j.provider", "nodomain.freeyourgadget.gadgetbridge.HBridgeLoggingProvider");
+        }
+    }
+
     // Since this class must not log to slf4j, we use plain android.util.Log
     private static final String TAG = "GBApplication";
     public static final String DATABASE_NAME = "Gadgetbridge";
@@ -215,6 +222,8 @@ public class GBApplication extends Application {
 
     @Override
     public void onCreate() {
+        final long startupStarted = android.os.SystemClock.elapsedRealtime();
+        android.util.Log.i("HBridgeStartup", "Application.onCreate begin");
         app = this;
         super.onCreate();
 
@@ -230,12 +239,16 @@ public class GBApplication extends Application {
             GBEnvironment.setupEnvironment(GBEnvironment.createDeviceEnvironment());
             // setup db after the environment is set up, but don't do it in test mode
             // in test mode, it's done individually, see TestBase
+            final long databaseStarted = android.os.SystemClock.elapsedRealtime();
             setupDatabase();
+            android.util.Log.i("HBridgeStartup", "Database initialized in " + (android.os.SystemClock.elapsedRealtime() - databaseStarted) + " ms");
         }
 
         // don't do anything here before we set up logging, otherwise
         // slf4j may be implicitly initialized before we properly configured it.
+        final long loggingStarted = android.os.SystemClock.elapsedRealtime();
         setupLogging(isFileLoggingEnabled());
+        android.util.Log.i("HBridgeStartup", "Logging initialized in " + (android.os.SystemClock.elapsedRealtime() - loggingStarted) + " ms");
 
         if (getPrefsFileVersion() != CURRENT_PREFS_VERSION) {
             migratePrefs(getPrefsFileVersion());
@@ -249,7 +262,9 @@ public class GBApplication extends Application {
 
         Weather.getInstance().setCacheFile(getCacheDir(), prefs.getBoolean("cache_weather", true));
 
+        final long deviceManagerStarted = android.os.SystemClock.elapsedRealtime();
         deviceManager = new DeviceManager(this);
+        android.util.Log.i("HBridgeStartup", "DeviceManager initialized in " + (android.os.SystemClock.elapsedRealtime() - deviceManagerStarted) + " ms");
         String language = prefs.getString("language", "default");
         setLanguage(language);
 
@@ -284,6 +299,7 @@ public class GBApplication extends Application {
                                 .build(), context);
             }
         }
+        android.util.Log.i("HBridgeStartup", "Application.onCreate complete in " + (android.os.SystemClock.elapsedRealtime() - startupStarted) + " ms");
     }
 
     @Override
