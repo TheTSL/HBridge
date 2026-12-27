@@ -17,6 +17,8 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>. */
 package nodomain.freeyourgadget.gadgetbridge.externalevents;
 
+import nodomain.freeyourgadget.gadgetbridge.service.devices.dieselbridge.WBridgeConnectionPolicy;
+import nodomain.freeyourgadget.gadgetbridge.model.DeviceService;
 import android.bluetooth.BluetoothAdapter;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -51,6 +53,7 @@ public class BluetoothStateChangeReceiver extends BroadcastReceiver {
                 }
 
                 if (!prefs.getBoolean("general_autoconnectonbluetooth", false)) {
+                    WBridgeConnectionPolicy.restore();
                     return;
                 }
 
@@ -63,7 +66,10 @@ public class BluetoothStateChangeReceiver extends BroadcastReceiver {
                     return;
                 }
                 LOG.info("Bluetooth turned off => disconnecting...");
-                GBApplication.deviceService().disconnect();
+                Intent disconnect = new Intent(context, DeviceCommunicationService.class);
+                disconnect.setAction(DeviceService.ACTION_DISCONNECT);
+                disconnect.putExtra("wbridge_system_disconnect", true);
+                context.startService(disconnect);
             }
         }
     }

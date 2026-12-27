@@ -63,6 +63,11 @@ public class BluetoothConnectReceiver extends BroadcastReceiver {
             LOG.info("Connected device {} unknown", device.getAddress());
             return;
         }
+        if (nodomain.freeyourgadget.gadgetbridge.service.devices.dieselbridge.WBridgeConnectionPolicy.applies(gbDevice)) {
+            LOG.debug("WBridge ACL event ignored: recovery owned by BLE queue");
+            return;
+        }
+
         final SharedPreferences deviceSpecificPreferences = GBApplication.getDeviceSpecificSharedPrefs(gbDevice.getAddress());
         boolean reactToConnection = deviceSpecificPreferences.getBoolean(GBPrefs.DEVICE_CONNECT_BACK, false);
         reactToConnection |= gbDevice.getState() == GBDevice.State.WAITING_FOR_RECONNECT;

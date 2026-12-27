@@ -17,6 +17,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>. */
 package nodomain.freeyourgadget.gadgetbridge.externalevents;
 
+import nodomain.freeyourgadget.gadgetbridge.service.devices.dieselbridge.WBridgeConnectionPolicy;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -39,6 +40,8 @@ public class AutoStartReceiver extends BroadcastReceiver {
             if (GBApplication.getPrefs().getBoolean("general_autoconnectonbluetooth", false)) {
                 Log.i(TAG, "Autoconnect is enabled, attempting to connect");
                 GBApplication.deviceService().connect();
+            } else {
+                WBridgeConnectionPolicy.restore();
             }
             Log.i(TAG, "Going to enable periodic exporter");
             PeriodicExporter.enablePeriodicExport(context);

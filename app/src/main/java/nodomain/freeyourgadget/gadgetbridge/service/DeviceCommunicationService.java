@@ -22,6 +22,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>. */
 package nodomain.freeyourgadget.gadgetbridge.service;
 
+import nodomain.freeyourgadget.gadgetbridge.service.devices.dieselbridge.WBridgeConnectionPolicy;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.ActivityManager;
@@ -633,6 +634,10 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
                 continue;
             }
 
+            if (WBridgeConnectionPolicy.applies(gbDevice) && !WBridgeConnectionPolicy.isDesired(gbDevice)) {
+                continue;
+            }
+
             String btDeviceAddress = gbDevice.getAddress();
 
             boolean autoReconnect = GBPrefs.AUTO_RECONNECT_DEFAULT;
@@ -659,6 +664,11 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
                 registeredStruct = createDeviceStruct(gbDevice);
             } else {
                 final GBDevice deviceFromStruct = registeredStruct.getDevice();
+
+                if (WBridgeConnectionPolicy.applies(gbDevice) && registeredStruct.getDeviceSupport() != null && deviceFromStruct.getState() == GBDevice.State.WAITING_FOR_RECONNECT) {
+                    LOG.debug("WBridge duplicate connection request ignored during recovery");
+                    continue;
+                }
 
                 if (isDeviceConnecting(deviceFromStruct) || isDeviceConnected(deviceFromStruct)) {
                     continue;
@@ -699,6 +709,7 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
     public synchronized int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null) {
             LOG.info("no intent");
+            WBridgeConnectionPolicy.restore();
             return START_STICKY;
         }
 
@@ -718,6 +729,13 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
         Prefs prefs = getPrefs();
         switch (action) {
             case ACTION_CONNECT:
+                if (WBridgeConnectionPolicy.applies(targetDevice)) {
+                    if (intent.getBooleanExtra(WBridgeConnectionPolicy.EXTRA_AUTOMATIC, false)) {
+                        if (!WBridgeConnectionPolicy.shouldReconnect(targetDevice)) break;
+                    } else {
+                        WBridgeConnectionPolicy.setDesired(targetDevice, true);
+                    }
+                }
                 boolean firstTime = intent.getBooleanExtra(EXTRA_CONNECT_FIRST_TIME, false);
                 connectToDevice(targetDevice, firstTime);
                 break;
@@ -801,6 +819,9 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
 
     private void handleAction(Intent intent, String action, GBDevice device) throws DeviceNotFoundException {
         if(ACTION_DISCONNECT.equals(intent.getAction())) {
+            if (!intent.getBooleanExtra("wbridge_system_disconnect", false)) {
+                WBridgeConnectionPolicy.setDesired(device, false);
+            }
             try {
                 removeDeviceSupport(device);
             } catch (DeviceNotFoundException e) {

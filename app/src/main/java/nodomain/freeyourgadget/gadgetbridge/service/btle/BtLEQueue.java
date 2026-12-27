@@ -18,6 +18,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>. */
 package nodomain.freeyourgadget.gadgetbridge.service.btle;
 
+import nodomain.freeyourgadget.gadgetbridge.service.devices.dieselbridge.WBridgeConnectionPolicy;
 import android.annotation.SuppressLint;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
@@ -79,14 +80,14 @@ public final class BtLEQueue {
     private volatile boolean mPauseTransaction = false;
 
     private final Context mContext;
-    private CountDownLatch mWaitForActionResultLatch;
+    private volatile CountDownLatch mWaitForActionResultLatch;
     private CountDownLatch mWaitForServerActionResultLatch;
-    private CountDownLatch mConnectionLatch;
+    private volatile CountDownLatch mConnectionLatch;
     private BluetoothGattCharacteristic mWaitCharacteristic;
     private volatile boolean mWaitingForMtu;
     private final InternalGattCallback internalGattCallback;
     private final InternalGattServerCallback internalGattServerCallback;
-    private boolean mAutoReconnect;
+    private volatile boolean mAutoReconnect;
     private boolean scanReconnect;
     private boolean mImplicitGattCallbackModify = true;
     private boolean mSendWriteRequestResponse = false;
@@ -117,8 +118,7 @@ public final class BtLEQueue {
                             mConnectionLatch = null;
                             if (!connected || !isConnected()) {
                                 LOG.warn("WBridge connection wait failed");
-                                disconnect();
-                                handleDisconnected(-1);
+                                recoverWBridge(mBluetoothGatt);
                                 continue;
                             }
                         } else {
@@ -163,10 +163,11 @@ public final class BtLEQueue {
                         if (mImplicitGattCallbackModify || transaction.isModifyGattCallback()) {
                             internalGattCallback.setTransactionGattCallback(transaction.getGattCallback());
                         }
+                        final BluetoothGatt transactionGatt = mBluetoothGatt;
                         mAbortTransaction = false;
                         // Run all actions of the transaction until one doesn't succeed
                         for (BtLEAction action : transaction.getActions()) {
-                            if (mAbortTransaction) { // got disconnected
+                            if (mAbortTransaction || (isWBridge() && (transactionGatt == null || transactionGatt != mBluetoothGatt))) { // got disconnected
                                 LOG.info("Aborting running transaction");
                                 break;
                             }
@@ -190,7 +191,10 @@ public final class BtLEQueue {
                                 // always be the last action in the transaction
                                 internalGattCallback.setTransactionGattCallback(((GattListenerAction) action).getGattCallback());
                             }
-                            if (action.run(mBluetoothGatt)) {
+                            if (action.run(isWBridge() ? transactionGatt : mBluetoothGatt)) {
+                                if (isWBridge() && action instanceof nodomain.freeyourgadget.gadgetbridge.service.btle.actions.SetDeviceStateAction && mGbDevice.isInitialized()) {
+                                    markWBridgeInitialized(transactionGatt);
+                                }
                                 // check again, maybe due to some condition, action did not need to write, so we can't wait
                                 boolean waitForResult = action.expectsResult();
                                 if (waitForResult) {
@@ -199,19 +203,20 @@ public final class BtLEQueue {
                                             LOG.warn("WBridge GATT action timeout");
                                             mAbortTransaction = true;
                                             mTransactions.clear();
-                                            disconnect();
-                                            if (mAutoReconnect) setDeviceConnectionState(GBDevice.State.WAITING_FOR_RECONNECT);
+                                            recoverWBridge(transactionGatt);
                                         }
                                     } else {
                                         mWaitForActionResultLatch.await();
                                     }
                                     mWaitForActionResultLatch = null;
                                     if (mAbortTransaction) {
+                                        if (isWBridge() && !mGbDevice.isInitialized()) recoverWBridge(transactionGatt);
                                         break;
                                     }
                                 }
                             } else {
                                 LOG.error("Action returned false: {}", action);
+                                if (isWBridge() && !mGbDevice.isInitialized()) recoverWBridge(transactionGatt);
                                 break; // abort the transaction
                             }
                         }
@@ -277,6 +282,24 @@ public final class BtLEQueue {
      * @return <code>true</code> whether the connection attempt was successfully triggered and <code>false</code> if that failed or if there is already a connection
      */
     public boolean connect() {
+        if (isWBridge()) {
+            synchronized (mGattMonitor) {
+                return connectInternal();
+            }
+        }
+        return connectInternal();
+    }
+
+    private boolean connectInternal() {
+        if (mDisposed) return false;
+        if (isWBridge()) {
+            synchronized (mGattMonitor) {
+                if (mBluetoothGatt != null) {
+                    LOG.debug("WBridge duplicate connect ignored: GATT session already exists");
+                    return false;
+                }
+            }
+        }
         mPauseTransaction = false;
         if (isConnected()) {
             LOG.warn("Ingoring connect() because already connected.");
@@ -320,6 +343,9 @@ public final class BtLEQueue {
         boolean result = mBluetoothGatt != null;
         if (result) {
             setDeviceConnectionState(State.CONNECTING);
+            if (isWBridge()) armWBridgeDeadline(mBluetoothGatt);
+        } else if (isWBridge()) {
+            recoverWBridge(null);
         }
         return result;
     }
@@ -333,6 +359,10 @@ public final class BtLEQueue {
     }
 
     public void disconnect() {
+        disconnectInternal(true);
+    }
+
+    private void disconnectInternal(boolean publishDisconnected) {
         synchronized (mGattMonitor) {
             LOG.debug("disconnect()");
             BluetoothGatt gatt = mBluetoothGatt;
@@ -341,7 +371,7 @@ public final class BtLEQueue {
                 LOG.info("Disconnecting BtLEQueue from GATT device");
                 gatt.disconnect();
                 gatt.close();
-                setDeviceConnectionState(State.NOT_CONNECTED);
+                if (publishDisconnected) setDeviceConnectionState(State.NOT_CONNECTED);
             }
             mPauseTransaction = false;
             BluetoothGattServer gattServer = mBluetoothGattServer;
@@ -354,6 +384,10 @@ public final class BtLEQueue {
     }
 
     private void handleDisconnected(int status) {
+        if (isWBridge()) {
+            recoverWBridge(mBluetoothGatt);
+            return;
+        }
         LOG.debug("handleDisconnected: {}", status);
         internalGattCallback.reset();
         mTransactions.clear();
@@ -387,6 +421,76 @@ public final class BtLEQueue {
      *
      * @return true if a reconnection attempt was made, or false otherwise
      */
+    private final Handler wbridgeHandler = new Handler(Looper.getMainLooper());
+    private int wbridgeRetrySeconds = 2;
+    private Runnable wbridgeRetry;
+    private Runnable wbridgeDeadline;
+
+    private void cancelWBridgeTimers() {
+        if (wbridgeRetry != null) wbridgeHandler.removeCallbacks(wbridgeRetry);
+        if (wbridgeDeadline != null) wbridgeHandler.removeCallbacks(wbridgeDeadline);
+        wbridgeRetry = null;
+        wbridgeDeadline = null;
+    }
+
+    private void recoverWBridge(final BluetoothGatt failedGatt) {
+        wbridgeHandler.post(() -> {
+            if (mDisposed || failedGatt != mBluetoothGatt) return;
+            if (failedGatt == null && wbridgeRetry != null) return;
+            LOG.info("WBridge recovering GATT session; state={}, nextRetry={}s", mGbDevice.getState(), wbridgeRetrySeconds);
+            cancelWBridgeTimers();
+            disconnectInternal(false);
+            internalGattCallback.reset();
+            mTransactions.clear();
+            mAbortTransaction = true;
+            final CountDownLatch connectionLatch = mConnectionLatch;
+            final CountDownLatch actionLatch = mWaitForActionResultLatch;
+            if (connectionLatch != null) connectionLatch.countDown();
+            if (actionLatch != null) actionLatch.countDown();
+            if (!mAutoReconnect || !WBridgeConnectionPolicy.shouldReconnect(mGbDevice) || !mBluetoothAdapter.isEnabled()) {
+                setDeviceConnectionState(State.NOT_CONNECTED);
+                return;
+            }
+            setDeviceConnectionState(State.WAITING_FOR_RECONNECT);
+            int delay = wbridgeRetrySeconds;
+            wbridgeRetrySeconds = Math.min(60, delay * 2);
+            LOG.info("WBridge retry scheduled in {} seconds", delay);
+            wbridgeRetry = () -> {
+                wbridgeRetry = null;
+                if (mDisposed || !mAutoReconnect || !WBridgeConnectionPolicy.shouldReconnect(mGbDevice) || !mBluetoothAdapter.isEnabled()) return;
+                if (!isConnected() && mBluetoothGatt == null) connect();
+            };
+            wbridgeHandler.postDelayed(wbridgeRetry, delay * 1000L);
+        });
+    }
+
+    private void markWBridgeInitialized(final BluetoothGatt gatt) {
+        wbridgeHandler.post(() -> {
+            if (mDisposed || gatt == null || gatt != mBluetoothGatt || !mGbDevice.isInitialized()) return;
+            cancelWBridgeTimers();
+            wbridgeRetrySeconds = 2;
+            LOG.info("WBridge initialization completed; recovery backoff reset to 2 seconds");
+        });
+    }
+
+    private void armWBridgeDeadline(final BluetoothGatt gatt) {
+        wbridgeHandler.post(() -> {
+            if (mDisposed || gatt != mBluetoothGatt) return;
+            if (wbridgeDeadline != null) wbridgeHandler.removeCallbacks(wbridgeDeadline);
+            wbridgeDeadline = () -> {
+                if (mDisposed || gatt != mBluetoothGatt) return;
+                wbridgeDeadline = null;
+                if (mGbDevice.isInitialized()) {
+                    wbridgeRetrySeconds = 2;
+                } else {
+                    LOG.warn("WBridge initialization deadline exceeded");
+                    recoverWBridge(gatt);
+                }
+            };
+            wbridgeHandler.postDelayed(wbridgeDeadline, 45000L);
+        });
+    }
+
     private boolean maybeReconnect() {
         if (mAutoReconnect && mBluetoothGatt != null) {
             if(scanReconnect){
@@ -415,6 +519,7 @@ public final class BtLEQueue {
             return;
         }
         mDisposed = true;
+        if (isWBridge()) wbridgeHandler.post(this::cancelWBridgeTimers);
 //        try {
         disconnect();
         dispatchThread.interrupt();
@@ -554,8 +659,7 @@ public final class BtLEQueue {
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 LOG.warn("connection state event with error status {}", status);
                 if (isWBridge()) {
-                    disconnect();
-                    handleDisconnected(status);
+                    recoverWBridge(gatt);
                     return;
                 }
             }
@@ -579,8 +683,7 @@ public final class BtLEQueue {
                                     if (!checkCorrectGattInstance(gatt, "start service discovery")) return;
                                     if (!gatt.discoverServices()) {
                                         LOG.warn("WBridge service discovery rejected");
-                                        disconnect();
-                                        handleDisconnected(-1);
+                                        recoverWBridge(gatt);
                                     }
                                 } else if (mBluetoothGatt != null) {
                                     mBluetoothGatt.discoverServices();
@@ -607,6 +710,22 @@ public final class BtLEQueue {
             }
 
             if (status == BluetoothGatt.GATT_SUCCESS) {
+                if (isWBridge()) {
+                    BluetoothGattService nus = gatt.getService(java.util.UUID.fromString("6e400001-b5a3-f393-e0a9-e50e24dcca9e"));
+                    BluetoothGattCharacteristic rx = nus == null ? null : nus.getCharacteristic(java.util.UUID.fromString("6e400002-b5a3-f393-e0a9-e50e24dcca9e"));
+                    BluetoothGattCharacteristic tx = nus == null ? null : nus.getCharacteristic(java.util.UUID.fromString("6e400003-b5a3-f393-e0a9-e50e24dcca9e"));
+                    if (rx == null || tx == null || tx.getDescriptor(java.util.UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")) == null) {
+                        LOG.warn("WBridge incomplete NUS discovery: service={}, rx={}, tx={}", nus != null, rx != null, tx != null);
+                        recoverWBridge(gatt);
+                        return;
+                    }
+                    if ((rx.getProperties() & (BluetoothGattCharacteristic.PROPERTY_WRITE | BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE)) == 0 || (tx.getProperties() & BluetoothGattCharacteristic.PROPERTY_NOTIFY) == 0) {
+                        LOG.warn("WBridge invalid NUS properties: rx={}, tx={}", rx.getProperties(), tx.getProperties());
+                        recoverWBridge(gatt);
+                        return;
+                    }
+                    LOG.info("WBridge NUS discovery validated");
+                }
                 if (getCallbackToUse() != null) {
                     // only propagate the successful event
                     getCallbackToUse().onServicesDiscovered(gatt);
@@ -617,8 +736,7 @@ public final class BtLEQueue {
             } else {
                 LOG.warn("onServicesDiscovered received: {}", status);
                 if (isWBridge()) {
-                    disconnect();
-                    handleDisconnected(status);
+                    recoverWBridge(gatt);
                 }
             }
         }

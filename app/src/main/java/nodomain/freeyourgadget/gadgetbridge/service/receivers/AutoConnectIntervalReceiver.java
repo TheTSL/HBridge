@@ -17,6 +17,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>. */
 package nodomain.freeyourgadget.gadgetbridge.service.receivers;
 
+import nodomain.freeyourgadget.gadgetbridge.service.devices.dieselbridge.WBridgeConnectionPolicy;
 import android.app.AlarmManager;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
@@ -67,7 +68,7 @@ public class AutoConnectIntervalReceiver extends BroadcastReceiver {
             for(GBDevice device : devices){
                 if(!device.isInitialized()) {
                     allDevicesInitialized = false;
-                    if (device.getState() == GBDevice.State.WAITING_FOR_RECONNECT) {
+                    if (!WBridgeConnectionPolicy.applies(device) && device.getState() == GBDevice.State.WAITING_FOR_RECONNECT) {
                         scheduleAutoConnect = true;
                     }
                 }
@@ -83,7 +84,7 @@ public class AutoConnectIntervalReceiver extends BroadcastReceiver {
             }
         }else if (action.equals("GB_RECONNECT")){
             for(GBDevice device : devices){
-                if(device.getState() == GBDevice.State.WAITING_FOR_RECONNECT) {
+                if (!WBridgeConnectionPolicy.applies(device) && device.getState() == GBDevice.State.WAITING_FOR_RECONNECT) {
                     LOG.info("Will re-connect to " + device.getAddress() + "(" + device.getName() + ")");
                     GBApplication.deviceService(device).connect();
                 }

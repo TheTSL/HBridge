@@ -299,6 +299,11 @@ public abstract class AbstractBTLEDeviceSupport extends AbstractDeviceSupport im
     }
 
     private void gattServicesDiscovered(List<BluetoothGattService> discoveredGattServices) {
+        if (nodomain.freeyourgadget.gadgetbridge.service.devices.dieselbridge.WBridgeConnectionPolicy.applies(getDevice())) {
+            synchronized (characteristicsMonitor) {
+                mAvailableCharacteristics = new HashMap<>();
+            }
+        }
         if (discoveredGattServices == null) {
             logger.warn("No gatt services discovered: null!");
             return;
